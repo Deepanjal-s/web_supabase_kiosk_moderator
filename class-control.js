@@ -3,6 +3,8 @@ const managedApps = [
   'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe',
   'winword.exe', 'excel.exe', 'powerpnt.exe', 'vlc.exe', 'code.exe',
   'teams.exe', 'zoom.exe', 'discord.exe', 'spotify.exe', 'blender.exe',
+  // Linux only. The names above also cover the same apps on Linux, for example firefox.
+  'gedit', 'gnome-text-editor', 'gnome-calculator', 'soffice.bin',
 ].sort();
 
 export function classControl(client, authorized, onClassCreated, onPresence) {
@@ -243,7 +245,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     const form = new FormData(event.currentTarget);
     const app = form.get('process').trim().toLowerCase();
     if (!managedApps.includes(app)) {
-      tell('Enter a supported executable from the policy list.');
+      tell('Enter a supported application from the policy list.');
       return;
     }
     const [scope, target] = form.get('target').split(':');
