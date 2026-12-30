@@ -51,7 +51,7 @@
           <button id="save-app-mode" class="secondary">Apply mode</button>
         </div>
         <form id="app-rule" class="controls filters">
-          <label>Application executable <input name="process" placeholder="notepad.exe" required maxlength="124"></label>
+          <label>Application <input name="process" placeholder="notepad.exe or gedit" required maxlength="124"></label>
           <label>Apply to <select name="target" id="policy-target"></select></label>
           <label>Restriction <select name="action"><option value="block">Block</option><option value="allow">Unblock</option></select></label>
           <button>Save restriction</button>
@@ -59,7 +59,7 @@
         <h3>Application policy for selected target</h3>
         <p id="app-policy-default"></p>
         <div class="table-wrap"><table>
-          <thead><tr><th>Application executable</th><th>Policy</th><th>Source</th></tr></thead>
+          <thead><tr><th>Application</th><th>Policy</th><th>Source</th></tr></thead>
           <tbody id="app-policy-rows"></tbody>
         </table></div>
         <h3>Website policy</h3>
