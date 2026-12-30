@@ -1,4 +1,5 @@
 import {createClient} from '@supabase/supabase-js';
+import {combineActivity} from './activity.js';
 import {classControl} from './class-control.js';
 import {cachedRows, institutionDate, openCache, purge, readMetadata, supabaseSource, synchronize} from './sync.js';
 import './style.css';
@@ -171,12 +172,9 @@ async function refreshLocal(state) {
   if (!isVerified() || controller?.signal.aborted) return;
   const studentNames = new Map([...totals, ...usage].filter((row) => row.student_id && row.student_name)
     .map((row) => [JSON.stringify([row.class_code, row.student_id]), row.student_name]));
-  view = {totals, data: details ? [
-    ...usage.map((row) => ({...row, action: 'OPENED'})),
-    ...activity.map((row) => ({
-      ...row, student_name: studentNames.get(JSON.stringify([row.class_code, row.student_id])),
-    })),
-  ] : totals};
+  view = {totals, data: details ? combineActivity(usage, activity.map((row) => ({
+    ...row, student_name: studentNames.get(JSON.stringify([row.class_code, row.student_id])),
+  }))) : totals};
   selectOptions($('app-filter'), [...new Set([...view.data, ...totals].map((row) => row.app_name))].sort(), 'All applications');
   const last = meta.filter(Boolean).map((row) => row.syncedAt).sort()[0];
   const status = last && meta.every(Boolean)
