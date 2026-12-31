@@ -2,6 +2,7 @@ import {createClient} from '@supabase/supabase-js';
 import {combineActivity} from './activity.js';
 import {classControl} from './class-control.js';
 import {cachedRows, institutionDate, openCache, purge, readMetadata, supabaseSource, synchronize} from './sync.js';
+import {classLabels} from './class-names.js';
 import './style.css';
 
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,7 @@ const client = project?.startsWith('https://') && key?.startsWith('sb_publishabl
 
 let session;
 let allowed = [];
+let classNames = new Map();
 let expiry = 0;
 let details = false;
 let today = institutionDate();
@@ -50,9 +52,9 @@ const controlPanel = client ? classControl(client, isVerified, async () => {
   render();
 }) : null;
 
-function selectOptions(select, entries, first) {
+function selectOptions(select, entries, first, labelOf = (value) => value) {
   const current = select.value;
-  select.replaceChildren(new Option(first, ''), ...entries.map((value) => new Option(value, value)));
+  select.replaceChildren(new Option(first, ''), ...entries.map((value) => new Option(labelOf(value), value)));
   if (entries.includes(current)) select.value = current;
 }
 
@@ -132,12 +134,19 @@ async function verifyAccess(signal) {
     await purge(db, [project, user.id]);
     throw new Error('This account has no teacher profile.');
   }
+  const {data: classRows} = await client.from('kiosk_classes').select('class_code,class_name,subject').abortSignal(signal);
+  signal.throwIfAborted();
   session = current;
   const nextClasses = data.classes;
+  // Without the names the report still works, with the class codes.
+  const labels = classRows ? classLabels(nextClasses, classRows)
+    : new Map(nextClasses.map((code) => [code, classNames.get(code) ?? code]));
   const cutoff = new Date(Date.now() - retention * 86400000).toISOString();
   await purge(db, owner(), (row) => nextClasses.includes(row.class_code), cutoff);
   allowed = nextClasses;
-  selectOptions($('class-filter'), allowed, 'All assigned classes');
+  classNames = labels;
+  selectOptions($('class-filter'), [...allowed].sort((a, b) => classNames.get(a).localeCompare(classNames.get(b), 'en', {numeric: true})),
+    'All assigned classes', (code) => classNames.get(code));
   expiry = Math.min(current.expires_at * 1000, Date.now() + 15 * 60 * 1000);
 }
 
@@ -261,6 +270,7 @@ function studentName(row) {
     .map((student) => student.student_name).filter(Boolean));
   return options.size === 1 ? options.values().next().value : row.student_name;
 }
+const classOf = (row) => classNames.get(row.class_code) ?? row.class_code;
 const nameOf = (row) => studentName(row) || 'Unidentified';
 const number = (value) => Number(value) || 0;
 
@@ -310,7 +320,7 @@ function render(all = false) {
   $('sort').options[0].disabled = !details;
   const headings = ['Student name', 'Student ID', 'Class', 'Application', 'Duration',
     ...(details ? ['Activity', 'PC', 'Time'] : ['Opened', 'Blocked'])];
-  const rows = source.map((row) => [nameOf(row), row.student_id || '', row.class_code, row.app_name,
+  const rows = source.map((row) => [nameOf(row), row.student_id || '', classOf(row), row.app_name,
     duration(secondsOf(row)), ...(details ? [row.action, row.pc_name || '', timeFormat.format(new Date(row.timestamp))]
       : [row.total_open_count, row.total_blocked_count])]);
   report = {headings, rows};
@@ -433,6 +443,7 @@ $('logout').addEventListener('click', async () => {
       sessionStorage.removeItem(storageKey);
       session = undefined;
       allowed = [];
+      classNames = new Map();
       $('login-panel').hidden = false;
       if ($('message').textContent === 'Signing out…') tell('');
       signingOut = false;
