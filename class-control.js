@@ -29,6 +29,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     select.replaceChildren(...options.map(([text, value]) => new Option(text, value)));
     if (options.some(([, value]) => value === selected)) select.value = selected;
   };
+  const endTime = (row) => new Date(row.expires_at).toLocaleTimeString('en-IN',
+    {timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit'});
   async function rpc(name, values) {
     const {data, error} = await client.rpc(name, values);
     if (error) throw new Error(error.message);
@@ -195,7 +197,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     sessions = next;
     reloadOptions($('managed-session'), sessions.map((row) =>
       [`${row.active ? 'Active' : 'Ended'} · ${new Date(row.started_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})}`, row.id]));
-    $('class-code').textContent = current()?.active ? `Students sign in on the kiosk, no code needed. Policy v${current().policy_version}. Code for kiosks of the older setup: ${current().join_code}` : '';
+    $('class-code').textContent = current()?.active ? `The class ends by itself at ${endTime(current())}. Students sign in on the kiosk, no code needed. Policy v${current().policy_version}. Code for kiosks of the older setup: ${current().join_code}`
+      : current() ? 'This class session has ended and nothing is recorded. After Start class every student signs in again.' : '';
     showMode(current());
     await presence();
     await loadComputers(code, version);
@@ -275,7 +278,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     await loadSessions();
     $('managed-session').value = id;
     await loadSessions();
-    tell('Class started.');
+    tell(current() ? `The class runs until ${endTime(current())}.` : 'Class started.');
   }));
   $('end-class').addEventListener('click', () => run(async () => {
     await rpc('kiosk_end_class', {p_session: current().id});
