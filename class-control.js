@@ -236,7 +236,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     const form = new FormData(event.currentTarget);
     const formElement = event.currentTarget;
     run(async () => {
-      await rpc('kiosk_create_class', {p_name: form.get('className'), p_subject: form.get('subject')});
+      await rpc('kiosk_create_class', {p_name: form.get('className'), p_subject: form.get('subject'),
+        p_app_mode: form.get('appMode')});
       formElement.reset();
       await loadClasses();
       await onClassCreated();

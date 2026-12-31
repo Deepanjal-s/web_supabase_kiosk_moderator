@@ -32,6 +32,10 @@
         <form id="create-class" class="controls filters">
           <label>Class name <input name="className" required maxlength="120"></label>
           <label>Subject <input name="subject" maxlength="120"></label>
+          <label>Apps at the start <select name="appMode">
+            <option value="BLOCKLIST" selected>All apps allowed</option>
+            <option value="ALLOWLIST">Listed apps blocked until I allow them</option>
+          </select></label>
           <button>Create class</button>
         </form>
         <div class="controls">
