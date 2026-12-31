@@ -13,6 +13,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   const tell = (message) => { $('class-message').textContent = message; };
   let sessions = [];
   let pending = false;
+  let refreshing = false;
+  let shownMode = {};
   let generation = 0;
   let rules = [];
   let devices = [];
@@ -21,6 +23,9 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   const current = () => sessions.find(({id}) => id === $('managed-session').value);
   const reloadOptions = (select, options) => {
     const selected = select.value;
+    // Replacing unchanged options would close a list the teacher has open.
+    if (options.length === select.options.length && options.every(([text, value], index) =>
+      select.options[index].text === text && select.options[index].value === value)) return;
     select.replaceChildren(...options.map(([text, value]) => new Option(text, value)));
     if (options.some(([, value]) => value === selected)) select.value = selected;
   };
@@ -175,6 +180,13 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       $('app-policy-rows').append(tr);
     }
   }
+  function showMode(selected) {
+    if (!selected?.app_mode) return;
+    // Keep a mode the teacher picked but has not applied yet.
+    const unsaved = selected.active && shownMode.session === selected.id && $('app-mode').value !== shownMode.mode;
+    if (!unsaved) $('app-mode').value = selected.app_mode;
+    shownMode = {session: selected.id, mode: selected.app_mode};
+  }
   async function loadSessions() {
     const version = generation;
     const code = $('managed-class').value;
@@ -184,7 +196,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     reloadOptions($('managed-session'), sessions.map((row) =>
       [`${row.active ? 'Active' : 'Ended'} · ${new Date(row.started_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})}`, row.id]));
     $('class-code').textContent = current()?.active ? `Students sign in on the kiosk, no code needed. Policy v${current().policy_version}. Code for kiosks of the older setup: ${current().join_code}` : '';
-    if (current()?.app_mode) $('app-mode').value = current().app_mode;
+    showMode(current());
     await presence();
     await loadComputers(code, version);
     const selected = current();
@@ -213,12 +225,24 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   }
   async function run(task) {
     if (!allowed() || pending) return;
+    // A teacher's action replaces a background refresh that is still loading.
+    if (refreshing) generation++;
     pending = true;
     controls();
     try { await task(); } catch (error) { tell(error.message); } finally { pending = false; controls(); }
   }
+  // Reloads the data without switching off the fields, so typing is not interrupted.
+  async function refresh() {
+    if (!allowed() || pending || refreshing) return;
+    const version = generation;
+    refreshing = true;
+    try { await loadSessions(); } catch (error) {
+      if (version === generation) tell(error.message);
+    } finally { refreshing = false; controls(); }
+  }
   function reset() {
     generation++;
+    shownMode = {};
     sessions = [];
     rules = [];
     devices = [];
@@ -238,7 +262,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     const form = new FormData(event.currentTarget);
     const formElement = event.currentTarget;
     run(async () => {
-      await rpc('kiosk_create_class', {p_name: form.get('className'), p_subject: form.get('subject')});
+      await rpc('kiosk_create_class', {p_name: form.get('className'), p_subject: form.get('subject'),
+        p_app_mode: form.get('appMode')});
       formElement.reset();
       await loadClasses();
       await onClassCreated();
@@ -297,8 +322,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       tell(`Website policy v${version} saved. Paired browsers fetch it automatically.`);
     });
   });
-  window.addEventListener('online', () => { controls(); run(loadSessions); });
+  window.addEventListener('online', () => { controls(); refresh(); });
   window.addEventListener('offline', controls);
-  setInterval(() => { if (allowed() && !document.hidden) run(loadSessions); }, 15000);
+  setInterval(() => { if (allowed() && !document.hidden) refresh(); }, 15000);
   return {reset};
 }

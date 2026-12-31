@@ -1,6 +1,8 @@
 import {createClient} from '@supabase/supabase-js';
+import {combineActivity} from './activity.js';
 import {classControl} from './class-control.js';
 import {cachedRows, institutionDate, openCache, purge, readMetadata, supabaseSource, synchronize} from './sync.js';
+import {classLabels} from './class-names.js';
 import './style.css';
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +15,7 @@ const db = openCache();
 const summary = 'daily_summary';
 const detailStreams = ['usage_logs', 'pc_activity_logs'];
 const pageSize = 100;
+const renewBefore = 2 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
 });
@@ -24,11 +27,15 @@ const client = project?.startsWith('https://') && key?.startsWith('sb_publishabl
 
 let session;
 let allowed = [];
+let classNames = new Map();
 let expiry = 0;
 let details = false;
 let today = institutionDate();
 let work;
 let controller;
+let renewal;
+let renewing;
+let signingOut = false;
 let page = 0;
 let view = {data: [], totals: []};
 const rosterByClass = new Map();
@@ -48,9 +55,9 @@ const controlPanel = client ? classControl(client, isVerified, async () => {
   render();
 }) : null;
 
-function selectOptions(select, entries, first) {
+function selectOptions(select, entries, first, labelOf = (value) => value) {
   const current = select.value;
-  select.replaceChildren(new Option(first, ''), ...entries.map((value) => new Option(value, value)));
+  select.replaceChildren(new Option(first, ''), ...entries.map((value) => new Option(labelOf(value), value)));
   if (entries.includes(current)) select.value = current;
 }
 
@@ -131,12 +138,19 @@ async function verifyAccess(signal) {
     await purge(db, [project, user.id]);
     throw new Error('This account has no teacher profile.');
   }
+  const {data: classRows} = await client.from('kiosk_classes').select('class_code,class_name,subject').abortSignal(signal);
+  signal.throwIfAborted();
   session = current;
   const nextClasses = data.classes;
+  // Without the names the report still works, with the class codes.
+  const labels = classRows ? classLabels(nextClasses, classRows)
+    : new Map(nextClasses.map((code) => [code, classNames.get(code) ?? code]));
   const cutoff = new Date(Date.now() - retention * 86400000).toISOString();
   await purge(db, owner(), (row) => nextClasses.includes(row.class_code), cutoff);
   allowed = nextClasses;
-  selectOptions($('class-filter'), allowed, 'All assigned classes');
+  classNames = labels;
+  selectOptions($('class-filter'), [...allowed].sort((a, b) => classNames.get(a).localeCompare(classNames.get(b), 'en', {numeric: true})),
+    'All assigned classes', (code) => classNames.get(code));
   expiry = Math.min(current.expires_at * 1000, Date.now() + 15 * 60 * 1000);
 }
 
@@ -166,6 +180,35 @@ function run(task, live = false) {
   });
 }
 
+function closeDashboard(message) {
+  $('dashboard').hidden = true;
+  rosterByClass.clear();
+  controlPanel?.reset();
+  $('login-panel').hidden = false;
+  clearView();
+  tell(message);
+}
+
+// Checks the teacher's access again in the background, without blocking the page.
+function renewAccess() {
+  if (renewing) return;
+  renewal = new AbortController();
+  const {signal} = renewal;
+  const before = JSON.stringify(allowed);
+  renewing = verifyAccess(signal).then(async () => {
+    signal.throwIfAborted();
+    if ($('dashboard').hidden) {
+      $('dashboard').hidden = false;
+      tell('');
+    }
+    if (JSON.stringify(allowed) !== before) await refreshLocal('Cached data');
+  }).catch((error) => {
+    // While the last check is still valid, a failed one is repeated at the next tick.
+    if (signal.aborted || isVerified()) return;
+    closeDashboard(`${error.message} Reload the page to try again, or sign in.`);
+  }).finally(() => { renewing = undefined; });
+}
+
 async function refreshLocal(state) {
   if (!isVerified()) return;
   const date = $('date').value;
@@ -181,12 +224,9 @@ async function refreshLocal(state) {
   if (!isVerified() || signal?.aborted) return;
   const studentNames = new Map([...totals, ...usage].filter((row) => row.student_id && row.student_name)
     .map((row) => [JSON.stringify([row.class_code, row.student_id]), row.student_name]));
-  view = {totals, data: details ? [
-    ...usage.map((row) => ({...row, action: 'OPENED'})),
-    ...activity.map((row) => ({
-      ...row, student_name: studentNames.get(JSON.stringify([row.class_code, row.student_id])),
-    })),
-  ] : totals};
+  view = {totals, data: details ? combineActivity(usage, activity.map((row) => ({
+    ...row, student_name: studentNames.get(JSON.stringify([row.class_code, row.student_id])),
+  }))) : totals};
   selectOptions($('app-filter'), [...new Set([...view.data, ...totals].map((row) => row.app_name))].sort(), 'All applications');
   const last = meta.filter(Boolean).map((row) => row.syncedAt).sort()[0];
   const status = last && meta.every(Boolean)
@@ -264,6 +304,7 @@ function studentName(row) {
     .map((student) => student.student_name).filter(Boolean));
   return options.size === 1 ? options.values().next().value : row.student_name;
 }
+const classOf = (row) => classNames.get(row.class_code) ?? row.class_code;
 const nameOf = (row) => studentName(row) || 'Unidentified';
 const number = (value) => Number(value) || 0;
 
@@ -313,7 +354,7 @@ function render(all = false) {
   $('sort').options[0].disabled = !details;
   const headings = ['Student name', 'Student ID', 'Class', 'Application', 'Duration',
     ...(details ? ['Activity', 'PC', 'Time'] : ['Opened', 'Blocked'])];
-  const rows = source.map((row) => [nameOf(row), row.student_id || '', row.class_code, row.app_name,
+  const rows = source.map((row) => [nameOf(row), row.student_id || '', classOf(row), row.app_name,
     duration(secondsOf(row)), ...(details ? [row.action, row.pc_name || '', timeFormat.format(new Date(row.timestamp))]
       : [row.total_open_count, row.total_blocked_count])]);
   if (details) {
@@ -419,7 +460,9 @@ $('login-form').addEventListener('submit', (event) => {
 $('logout').addEventListener('click', async () => {
   if (!session) return;
   const signedOutOwner = owner();
+  signingOut = true;
   controller?.abort();
+  renewal?.abort();
   expiry = 0;
   $('dashboard').hidden = true;
   rosterByClass.clear();
@@ -428,6 +471,7 @@ $('logout').addEventListener('click', async () => {
   tell('Signing out…');
   try {
     await work?.catch(() => {});
+    await renewing;
     await purge(db, signedOutOwner);
   } catch {
     tell('Could not erase browser storage. Clear this site’s data on shared computers.');
@@ -438,8 +482,10 @@ $('logout').addEventListener('click', async () => {
       sessionStorage.removeItem(storageKey);
       session = undefined;
       allowed = [];
+      classNames = new Map();
       $('login-panel').hidden = false;
       if ($('message').textContent === 'Signing out…') tell('');
+      signingOut = false;
     }
   }
 });
@@ -455,13 +501,17 @@ window.addEventListener('online', () => {
   });
 });
 function checkDateAndAccess() {
-  if (session && !isVerified()) {
-    $('dashboard').hidden = true;
-    rosterByClass.clear();
-  controlPanel?.reset();
-    $('login-panel').hidden = false;
-    clearView();
-    tell('Verify your session online to view cached activity.');
+  if (signingOut) return;
+  if (session && $('login-panel').hidden && Date.now() > expiry - renewBefore) {
+    if (online()) {
+      if (!isVerified()) {
+        // For example after the computer was asleep.
+        $('dashboard').hidden = true;
+        tell('Checking your access…');
+      }
+      renewAccess();
+    } else if (!isVerified()) closeDashboard('Verify your session online to view cached activity.');
+    if (renewing && !isVerified()) return;
   }
   const now = institutionDate();
   if (now !== today && !work) {
