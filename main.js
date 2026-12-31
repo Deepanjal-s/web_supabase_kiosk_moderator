@@ -13,6 +13,7 @@ const db = openCache();
 const summary = 'daily_summary';
 const detailStreams = ['usage_logs', 'pc_activity_logs'];
 const pageSize = 100;
+const renewBefore = 2 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
 });
@@ -29,6 +30,9 @@ let details = false;
 let today = institutionDate();
 let work;
 let controller;
+let renewal;
+let renewing;
+let signingOut = false;
 let page = 0;
 let view = {data: [], totals: []};
 const rosterByClass = new Map();
@@ -155,6 +159,35 @@ function run(task) {
     work = null;
     buttons();
   });
+}
+
+function closeDashboard(message) {
+  $('dashboard').hidden = true;
+  rosterByClass.clear();
+  controlPanel?.reset();
+  $('login-panel').hidden = false;
+  clearView();
+  tell(message);
+}
+
+// Checks the teacher's access again in the background, without blocking the page.
+function renewAccess() {
+  if (renewing) return;
+  renewal = new AbortController();
+  const {signal} = renewal;
+  const before = JSON.stringify(allowed);
+  renewing = verifyAccess(signal).then(async () => {
+    signal.throwIfAborted();
+    if ($('dashboard').hidden) {
+      $('dashboard').hidden = false;
+      tell('');
+    }
+    if (JSON.stringify(allowed) !== before) await refreshLocal('Cached data');
+  }).catch((error) => {
+    // While the last check is still valid, a failed one is repeated at the next tick.
+    if (signal.aborted || isVerified()) return;
+    closeDashboard(`${error.message} Reload the page to try again, or sign in.`);
+  }).finally(() => { renewing = undefined; });
 }
 
 async function refreshLocal(state) {
@@ -380,7 +413,9 @@ $('login-form').addEventListener('submit', (event) => {
 $('logout').addEventListener('click', async () => {
   if (!session) return;
   const signedOutOwner = owner();
+  signingOut = true;
   controller?.abort();
+  renewal?.abort();
   expiry = 0;
   $('dashboard').hidden = true;
   rosterByClass.clear();
@@ -389,6 +424,7 @@ $('logout').addEventListener('click', async () => {
   tell('Signing out…');
   try {
     await work?.catch(() => {});
+    await renewing;
     await purge(db, signedOutOwner);
   } catch {
     tell('Could not erase browser storage. Clear this site’s data on shared computers.');
@@ -401,6 +437,7 @@ $('logout').addEventListener('click', async () => {
       allowed = [];
       $('login-panel').hidden = false;
       if ($('message').textContent === 'Signing out…') tell('');
+      signingOut = false;
     }
   }
 });
@@ -416,13 +453,17 @@ window.addEventListener('online', () => {
   });
 });
 function checkDateAndAccess() {
-  if (session && !isVerified()) {
-    $('dashboard').hidden = true;
-    rosterByClass.clear();
-  controlPanel?.reset();
-    $('login-panel').hidden = false;
-    clearView();
-    tell('Verify your session online to view cached activity.');
+  if (signingOut) return;
+  if (session && $('login-panel').hidden && Date.now() > expiry - renewBefore) {
+    if (online()) {
+      if (!isVerified()) {
+        // For example after the computer was asleep.
+        $('dashboard').hidden = true;
+        tell('Checking your access…');
+      }
+      renewAccess();
+    } else if (!isVerified()) closeDashboard('Verify your session online to view cached activity.');
+    if (renewing && !isVerified()) return;
   }
   const now = institutionDate();
   if (now !== today && !work) {
