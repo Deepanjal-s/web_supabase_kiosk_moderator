@@ -40,6 +40,9 @@ let page = 0;
 let view = {data: [], totals: []};
 const rosterByClass = new Map();
 let report = {headings: [], rows: []};
+let liveWork = false;
+const pageColumn = 4; // title and address stand after the application
+const listOpen = CSS.supports('selector(:open)') ? 'select:open' : null;
 const tell = (text) => { $('message').textContent = text; };
 const owner = () => [project, session.user.id];
 const names = () => details ? [summary, ...detailStreams] : [summary];
@@ -59,10 +62,11 @@ function selectOptions(select, entries, first, labelOf = (value) => value) {
 }
 
 function buttons() {
-  $('sync').disabled = !!work || !online() || !allowed.length;
-  $('details').disabled = !!work || details || !online() || !allowed.length;
-  $('date').disabled = !!work;
-  $('class-filter').disabled = !!work;
+  const busy = !!work && !liveWork;
+  $('sync').disabled = busy || !online() || !allowed.length;
+  $('details').disabled = busy || details || !online() || !allowed.length;
+  $('date').disabled = busy;
+  $('class-filter').disabled = busy;
   $('connectivity').textContent = online() ? 'Online' : 'Offline';
 }
 
@@ -150,8 +154,11 @@ async function verifyAccess(signal) {
   expiry = Math.min(current.expires_at * 1000, Date.now() + 15 * 60 * 1000);
 }
 
-function run(task) {
-  if (work) return work;
+function run(task, live = false) {
+  if (work && !liveWork) return work;
+  // The teacher's own request replaces a live refresh that is still running.
+  if (work) controller.abort();
+  liveWork = live;
   controller = new AbortController();
   const {signal} = controller;
   const job = Promise.resolve().then(() => task(signal));
@@ -166,7 +173,9 @@ function run(task) {
     }
     tell(error.message || 'The activity request failed.');
   }).finally(() => {
+    if (work !== job) return;
     work = null;
+    liveWork = false;
     buttons();
   });
 }
@@ -203,6 +212,7 @@ function renewAccess() {
 async function refreshLocal(state) {
   if (!isVerified()) return;
   const date = $('date').value;
+  const signal = controller?.signal;
   const streamNames = names();
   const options = [owner(), classes(), date];
   const [totals, usage, activity, meta] = await Promise.all([
@@ -211,7 +221,7 @@ async function refreshLocal(state) {
     details ? cachedRows(db, detailStreams[1], ...options) : [],
     readMetadata(db, ...options, streamNames),
   ]);
-  if (!isVerified() || controller?.signal.aborted) return;
+  if (!isVerified() || signal?.aborted) return;
   const studentNames = new Map([...totals, ...usage].filter((row) => row.student_id && row.student_name)
     .map((row) => [JSON.stringify([row.class_code, row.student_id]), row.student_name]));
   view = {totals, data: details ? combineActivity(usage, activity.map((row) => ({
@@ -252,6 +262,30 @@ async function loadView(signal, initialOnly, previouslyVerified = false) {
   }
 }
 
+const liveProblem = 'Live refresh failed. Trying again.';
+
+// Keeps today's detailed activity up to date without a click. Waits while the teacher has a list open.
+function refreshLive() {
+  if (!details || work || !online() || !isVerified() || !classes().length || document.hidden
+    || $('date').value !== institutionDate() || (listOpen && document.querySelector(listOpen))) return;
+  run(async (signal) => {
+    try {
+      const result = await synchronize({
+        db, owner: owner(), classes: classes(), date: $('date').value, names: names(), initialOnly: false,
+        source: supabaseSource(client, signal),
+        validate: () => { signal.throwIfAborted(); if (!isVerified()) throw new Error('Teacher access expired.'); },
+      });
+      signal.throwIfAborted();
+      if (result) await refreshLocal('Live');
+      if ($('message').textContent === liveProblem) tell('');
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!isVerified()) throw error;
+      tell(liveProblem);
+    }
+  }, true);
+}
+
 function element(tag, text) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -281,7 +315,7 @@ function render(all = false) {
   const action = $('action-filter').value;
   const sort = $('sort').value;
   const matches = (row) => (!app || app === row.app_name)
-    && (!search || [studentName(row), row.student_id].some((value) => value?.toLocaleLowerCase().includes(search)));
+    && (!search || [studentName(row), row.student_id, row.page_url, row.page_title].some((value) => value?.toLocaleLowerCase().includes(search)));
   const totals = view.totals.filter(matches);
   const source = view.data.filter((row) => matches(row) && (!action || (details ? row.action === action
     : number(action === 'OPENED' ? row.total_open_count : row.total_blocked_count) > 0)));
@@ -323,6 +357,10 @@ function render(all = false) {
   const rows = source.map((row) => [nameOf(row), row.student_id || '', classOf(row), row.app_name,
     duration(secondsOf(row)), ...(details ? [row.action, row.pc_name || '', timeFormat.format(new Date(row.timestamp))]
       : [row.total_open_count, row.total_blocked_count])]);
+  if (details) {
+    headings.splice(pageColumn, 0, 'Title', 'Page');
+    rows.forEach((row, index) => row.splice(pageColumn, 0, source[index].page_title || '', source[index].page_url || ''));
+  }
   report = {headings, rows};
   const header = element('tr', '');
   header.append(...headings.map((heading) => element('th', heading)));
@@ -333,6 +371,7 @@ function render(all = false) {
   for (const row of all ? rows : rows.slice(start, start + pageSize)) {
     const tr = element('tr', '');
     tr.append(...row.map((cell) => element('td', cell)));
+    if (details) for (const cell of [...tr.cells].slice(pageColumn, pageColumn + 2)) cell.className = 'page';
     fragment.append(tr);
   }
   $('rows').replaceChildren(fragment);
@@ -486,7 +525,7 @@ function checkDateAndAccess() {
   }
 }
 document.addEventListener('visibilitychange', checkDateAndAccess);
-setInterval(checkDateAndAccess, 15000);
+setInterval(() => { checkDateAndAccess(); refreshLive(); }, 15000);
 buttons();
 if (!client) {
   $('login-form').querySelector('button').disabled = true;
