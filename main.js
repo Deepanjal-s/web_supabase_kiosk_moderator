@@ -1,6 +1,7 @@
 import {createClient} from '@supabase/supabase-js';
 import {combineActivity} from './activity.js';
 import {classControl} from './class-control.js';
+import {formatDuration} from './duration.js';
 import {cachedRows, institutionDate, openCache, purge, readMetadata, supabaseSource, synchronize} from './sync.js';
 import {classLabels} from './class-names.js';
 import './style.css';
@@ -292,7 +293,7 @@ function element(tag, text) {
   return node;
 }
 
-const duration = (seconds) => seconds == null ? 'Unavailable' : `${seconds} s`;
+const duration = formatDuration;
 function studentName(row) {
   const roster = rosterByClass.get(row.class_code) ?? [];
   if (row.student_session_id) {
