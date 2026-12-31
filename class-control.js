@@ -16,6 +16,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   let generation = 0;
   let rules = [];
   let devices = [];
+  let freeing = null;
   const allowed = () => authorized() && navigator.onLine && panel.open;
   const current = () => sessions.find(({id}) => id === $('managed-session').value);
   const reloadOptions = (select, options) => {
@@ -65,12 +66,34 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       return tr;
     }));
   }
+  // The first press asks again on the button itself, because the PC stops recording until it gets a number again.
+  function freeButton(row) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    const label = () => freeing === row.device_id ? `Really free PC ${row.pc_name}?` : 'Free this number';
+    button.textContent = label();
+    button.addEventListener('click', () => {
+      if (freeing !== row.device_id) {
+        freeing = row.device_id;
+        button.textContent = label();
+        return;
+      }
+      freeing = null;
+      run(async () => {
+        await rpc('kiosk_free_pc', {p_device: row.device_id});
+        await loadSessions();
+        tell(`The number ${row.pc_name} is free. The next computer that is set up can use it.`);
+      });
+    });
+    return button;
+  }
   async function loadComputers(classCode, version) {
     let computers = [];
     let message = '';
     try {
       if (classCode) computers = await rpc('kiosk_class_computers', {p_class: classCode});
-      if (!computers.length) message = 'No registered computers for this class.';
+      if (!computers.length) message = 'No registered computers yet. Set up the kiosk on a PC and type its number.';
     } catch {
       message = 'Registered computer status is unavailable.';
     }
@@ -87,6 +110,9 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
         td.textContent = value;
         tr.append(td);
       }
+      const td = document.createElement('td');
+      if (row.can_free) td.append(freeButton(row));
+      tr.append(td);
       return tr;
     }));
   }
@@ -157,7 +183,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     sessions = next;
     reloadOptions($('managed-session'), sessions.map((row) =>
       [`${row.active ? 'Active' : 'Ended'} · ${new Date(row.started_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})}`, row.id]));
-    $('class-code').textContent = current()?.active ? `Join code ${current().join_code} · Policy v${current().policy_version}` : '';
+    $('class-code').textContent = current()?.active ? `Students sign in on the kiosk, no code needed. Policy v${current().policy_version}. Code for kiosks of the older setup: ${current().join_code}` : '';
     if (current()?.app_mode) $('app-mode').value = current().app_mode;
     await presence();
     await loadComputers(code, version);
@@ -216,7 +242,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       formElement.reset();
       await loadClasses();
       await onClassCreated();
-      tell('Class created. An administrator can enroll computers for this class.');
+      tell('Class created. Every registered computer can use it.');
     });
   });
   $('start-class').addEventListener('click', () => run(async () => {
