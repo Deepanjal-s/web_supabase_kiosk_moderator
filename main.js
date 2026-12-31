@@ -526,7 +526,9 @@ function checkDateAndAccess() {
   }
 }
 document.addEventListener('visibilitychange', checkDateAndAccess);
-setInterval(() => { checkDateAndAccess(); refreshLive(); }, 15000);
+setInterval(checkDateAndAccess, 15000);
+// Once a minute: a school on the free plan has 5 GB of traffic a month.
+setInterval(refreshLive, 60000);
 buttons();
 if (!client) {
   $('login-form').querySelector('button').disabled = true;

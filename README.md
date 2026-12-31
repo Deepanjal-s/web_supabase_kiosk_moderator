@@ -31,7 +31,7 @@ Auth redirect configuration with the project administrator if enabling
 password recovery on the hosted URL.
 
 The detailed activity shows the title and address of each visited page, also in
-the CSV export. Today's list refreshes by itself every 15 seconds. The database
+the CSV export. Today's list refreshes by itself every minute and fetches only new rows. The database
 needs migration `20261230000200` of `java_pc_kiosk` first. Without it, detailed
 activity cannot be loaded.
 

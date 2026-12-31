@@ -280,7 +280,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   $('end-class').addEventListener('click', () => run(async () => {
     await rpc('kiosk_end_class', {p_session: current().id});
     await loadSessions();
-    tell('Class ended. Online kiosks will remove the policy at their next check.');
+    tell('Class ended. Kiosks that are on remove the policy within 2 minutes.');
   }));
   $('copy-code').addEventListener('click', () => run(async () => {
     await navigator.clipboard.writeText(current().join_code);
@@ -304,7 +304,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       const version = await rpc('kiosk_set_app_rule', {p_session: current().id, p_scope: scope,
         p_target: target || null, p_process: app, p_blocked: form.get('action') === 'block'});
       await loadSessions();
-      tell(`Policy v${version} saved. Device acknowledgements appear below.`);
+      tell(`Policy v${version} saved. The computers get it within 2 minutes, and their answers appear below.`);
     });
   });
   $('website-rule').addEventListener('submit', (event) => {
@@ -319,11 +319,12 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       const version = await rpc('kiosk_set_website_rule', {p_session: current().id,
         p_device: form.get('device') || null, p_domain: domain, p_blocked: form.get('action') === 'block'});
       await loadSessions();
-      tell(`Website policy v${version} saved. Paired browsers fetch it automatically.`);
+      tell(`Website policy v${version} saved. Paired browsers get it within 3 minutes.`);
     });
   });
   window.addEventListener('online', () => { controls(); refresh(); });
   window.addEventListener('offline', controls);
-  setInterval(() => { if (allowed() && !document.hidden) refresh(); }, 15000);
+  // The kiosks report every 2 minutes, so asking more often shows nothing new.
+  setInterval(() => { if (allowed() && panel.open && !document.hidden) refresh(); }, 60000);
   return {reset};
 }
